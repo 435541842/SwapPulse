@@ -1,0 +1,45 @@
+name: Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check scripts and repository contents
+        run: |
+          for f in ops/*.sh *.command; do bash -n "$f"; done
+          python3 -m compileall -q ops tests monitor
+          if git ls-files | grep -E '(^|/)(\.env($|\.)|\.run/|runtime/|china\.json$)|\.(key|pem|pfx|p12|db|sqlite)$|^reports/[^.]'; then
+            echo 'Found a local-only file in Git'
+            exit 1
+          fi
+      - name: Build and verify all 9,873 station routes
+        run: |
+          dotnet restore SwapPulseV14.csproj --locked-mode
+          dotnet restore tests/layout/StationSizing.csproj
+          git diff --exit-code -- packages.lock.json
+          dotnet build tests/layout/StationSizing.csproj -c Release --no-restore
+          dotnet tests/layout/bin/Release/net10.0/StationSizing.dll --fixture
+      - name: Check new and historical batches in isolated PostgreSQL
+        run: |
+          docker pull postgres:17-alpine
+          python3 tests/layout/history.py
+      - name: Validate Prometheus configuration and alert rules
+        run: |
+          docker build -t swappulse-v14-prometheus:local monitor/prometheus
+          bash ops/test-rules.sh

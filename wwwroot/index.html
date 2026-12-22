@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>全国换电运营大屏 · SwapPulse V14.0</title>
+    <link rel="icon" href="logo.svg" />
+    <link rel="stylesheet" href="screen.css" />
+    <script src="signalr.min.js"></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <svg class="sprites" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="settings" viewBox="0 0 24 24">
+        <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+        <circle cx="8.5" cy="7" r="2.5" />
+        <circle cx="15.5" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V8h5m8 0h5v5M3 15v5h5m8 0h5v-5" /></symbol>
+      <symbol id="collapse" viewBox="0 0 24 24"><path d="M8 3v6H3m18 0h-5V8M3 15h5v6m8 0v-6h5" /></symbol>
+      <symbol id="swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4" /></symbol>
+      <symbol id="total" viewBox="0 0 24 24">
+        <path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5" />
+      </symbol>
+      <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></symbol>
+      <symbol id="timer" viewBox="0 0 24 24">
+        <circle cx="12" cy="14" r="8" />
+        <path d="M12 14l3-3M10 2h4m-2 0v5m7 3 2-2" />
+      </symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+      <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="locate" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="7.5" />
+        <path d="M12 1v5m0 14v5M1 12h4m14 0h4" />
+        <circle cx="12" cy="12" r="1.5" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="bolt" viewBox="0 0 24 24">
+        <path fill="currentColor" stroke="none" d="M14.6 1 4 14h7l-1.7 9L20 10h-7z" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="brand">
+        <img src="logo.svg" alt="" />
+        <h1>全国换电运营大屏</h1>
+      </div>
+      <a class="tag" href="/monitor.html" target="_blank" rel="noopener">V14.0 · 全链路监控 ↗</a>
+      <div class="tools">
+        <div class="connection" id="status" role="status"><i></i><span id="state">正在连接</span></div>
+        <span id="date"></span><time id="clock">--:--:--</time>
+        <button id="haOpen" aria-label="机房健康" title="查看各机房接入量与故障接管"><i></i><span>机房健康</span><b id="haCount">—</b></button>
+        <button id="history" title="批次记录" aria-label="批次记录">
+          <svg viewBox="0 0 24 24"><path d="M4 3v6h6M4 9a9 9 0 1 1 0 7M12 7v5l3 2"/></svg><span>批次记录</span>
+        </button>
+        <button id="control">
+          <svg><use href="#settings" /></svg><span>集群控制</span>
+        </button>
+        <button id="full" aria-label="切换全屏" title="切换全屏">
+          <svg><use href="#expand" /></svg>
+        </button>
+      </div>
+    </header>
+    <!-- 页面仅保留布局和数据挂点，app.js 将服务端快照填入对应 id。 -->
+    <main>
+      <section class="kpis panel" aria-label="全国换电指标">
+        <article>
+          <h3>
+            <svg><use href="#swap" /></svg>今日换电次数
+          </h3>
+          <div class="amount"><b id="today">—</b>次</div>
+          <canvas id="s1" title="最近 30 秒每秒完成量"></canvas>
+        </article>
+        <article>
+          <h3>
+            <svg><use href="#total" /></svg>累计换电次数
+          </h3>
+          <div class="amount"><b id="totalCount">—</b>次</div>
+          <canvas id="s2" title="近 60 秒换电量累积曲线"></canvas>
+        </article>
+        <article>
+          <h3>
+            <svg><use href="#pulse" /></svg>近一分钟换电
+          </h3>
+          <div class="amount"><b id="rate">—</b>次</div>
+          <canvas id="s3" title="近 20 秒每秒完成量"></canvas>
+        </article>
+        <article>
+          <h3 title="最近 60 个完整分钟内完成的换电">
+            <svg><use href="#timer" /></svg>平均换电时长
+          </h3>
+          <div class="amount"><b id="avgM">—</b>分<b id="avgS">—</b>秒</div>
+          <canvas id="s4" title="最近完成记录的换电耗时"></canvas>
+        </article>
+      </section>
+      <!-- 地图底图与实时事件分别绘制，避免每帧重算所有省界。 -->
+      <section class="panel region" aria-label="全国站点地图">
+        <div class="bar">
+          <h2>全国站点分布</h2>
+          <div class="switch" id="layers">
+            <button aria-pressed="true">站点</button><button aria-pressed="false">热力</button>
+          </div>
+        </div>
+        <div id="geo">
+          <canvas id="map" aria-label="各省模拟换电站分布，点选查看省份数据"></canvas
+          ><canvas id="events"></canvas>
+        </div>
+        <div class="keys" id="keys">
+          <span><i></i>换电站</span><span><i class="ring"></i>换电完成</span>
+        </div>
+        <div class="keys" id="heatKey" hidden>
+          今日换电量低
+          <div></div>
+          高
+        </div>
+        <div class="zoom">
+          <button id="in" aria-label="放大">
+            <svg><use href="#plus" /></svg></button
+          ><button id="out" aria-label="缩小">
+            <svg><use href="#minus" /></svg></button
+          ><button id="reset" aria-label="还原全国地图" title="还原全国地图">
+            <svg><use href="#locate" /></svg>
+          </button>
+        </div>
+        <div id="info" hidden>
+          <button id="closeInfo" aria-label="关闭">
+            <svg><use href="#close" /></svg></button
+          ><strong id="where"></strong>
+          <div id="detail"></div>
+        </div>
+      </section>
+      <section class="panel stations">
+        <div class="bar">
+          <h2>站点运行状态</h2>
+          <span class="unit">单位 · 座</span>
+        </div>
+        <div class="stationBody">
+          <div class="donut">
+            <svg viewBox="0 0 120 120" id="wheel" aria-hidden="true">
+              <defs>
+                <linearGradient id="rim" x1="0" x2="1" y1="0" y2="1">
+                  <stop stop-color="#08aaa8" />
+                  <stop offset="1" stop-color="#50f5d1" />
+                </linearGradient>
+              </defs>
+              <circle id="dial" cx="60" cy="60" r="53" />
+              <circle cx="60" cy="60" r="45" pathLength="100" stroke="url(#rim)" />
+              <circle cx="60" cy="60" r="45" pathLength="100" stroke="var(--blue)" />
+              <circle cx="60" cy="60" r="45" pathLength="100" stroke="var(--orange)" />
+            </svg>
+            <div><b id="allStations">9,873</b>站点总数</div>
+          </div>
+          <div class="legend">
+            <span><i></i>空闲中<b id="free">—</b></span
+            ><span><i></i>换电中<b id="busy">—</b></span
+            ><span><i></i>已离线<b id="offline">—</b></span>
+          </div>
+        </div>
+        <div class="online">站点在线率<b id="onRate">—</b></div>
+        <div class="track"><div id="onBar"></div></div>
+      </section>
+      <section class="panel rank">
+        <div class="bar">
+          <h2>今日换电排行</h2>
+          <div class="switch" id="by">
+            <button aria-pressed="true">省份</button><button aria-pressed="false">城市</button>
+          </div>
+        </div>
+        <div id="ranks"></div>
+      </section>
+      <section class="panel trend">
+        <div class="bar">
+          <h2>换电量趋势</h2>
+          <div class="switch" id="period">
+            <button aria-pressed="true">60秒</button><button aria-pressed="false">1小时</button
+            ><button aria-pressed="false">24小时</button>
+          </div>
+        </div>
+        <div class="labels">
+          <span>本时段</span><span>上时段</span><small id="chartUnit">次 / 分钟</small>
+        </div>
+        <div id="graph">
+          <canvas id="chart" aria-label="最近两个时段换电次数比较"></canvas>
+          <div class="tip" hidden></div>
+        </div>
+      </section>
+      <section class="panel feed">
+        <div class="bar">
+          <h2>实时换电记录</h2>
+          <span id="live"><i></i>LIVE</span>
+        </div>
+        <div class="columns"><span>换电站</span><span>用时</span><span>完成时间</span></div>
+        <div id="rows"></div>
+      </section>
+    </main>
+    <!-- 运行指标来自不同环节。站端待回执与 RabbitMQ 待领取可能重叠，不能相加。 -->
+    <footer>
+      <div><i></i>MQTT 在线 <b id="sOnline">—</b></div>
+      <div>待回执 <b id="sPending">—</b></div>
+      <div>队列待取 <b id="sQueue">—</b></div>
+      <div>消费者 <b id="sWorkers">—</b></div>
+      <div id="gatewayStatus">接入网关 <b id="sGate">—</b></div>
+      <div>Redis <b id="sRedis">—</b></div>
+      <button id="results">上轮回执 <b id="sRun">尚未测试</b> <span>查看详情 ›</span></button>
+    </footer>
+    <!-- 模拟指令作用于整个测试环境，所有打开的大屏都会看到变化。 -->
+    <dialog id="modal">
+      <div class="bar">
+        <h2>集群控制</h2>
+        <button id="closeModal" aria-label="关闭">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <p>4 组站端 · 双网关共享 20 路订阅 · 2 条队列</p>
+      <div class="burstBlock">
+        <div class="burstLine">
+          <strong>全站并发上报</strong><button id="burst" disabled>发送 9,873 笔</button>
+        </div>
+        <div id="runKey">等待站点连接</div>
+        <div class="track"><div id="progress"></div></div>
+        <div class="metrics">
+          <span>首发在途峰值<b id="peak">—</b></span>
+          <span>组间起发偏差<b id="skew">—</b></span>
+          <span>首发耗时<b id="mqttTime">—</b></span>
+          <span>首发成功<b id="pub">—</b></span>
+          <span>入库回执<b id="confirmed">—</b></span>
+          <span>首发失败<b id="bad">—</b></span>
+          <span>发送跨度<b id="launch">—</b></span>
+          <span>回执 P95<b id="p95">—</b></span>
+          <span>全部回执<b id="elapsed">—</b></span>
+        </div>
+        <small id="proof" role="status">本地压测产生的记录会计入换电总数。</small>
+      </div>
+      <div class="nodes">
+        <div class="groupLabel"><span>站端</span><span>站号范围</span><span>在线</span><span>待回执</span><span>批次回执</span></div>
+        <div id="fleetNodes"></div>
+        <div id="gateNodes"></div>
+        <div class="drill"><span id="drillState" role="status"></span><button id="drill" disabled>断开网关 B</button></div>
+      </div>
+      <div id="notice" role="status"></div>
+      <h4>日常换电频率</h4>
+      <div class="switch" id="speed">
+        <button data-speed="0">暂停</button><button data-speed="1">1×</button>
+        <button data-speed="5">5×</button><button data-speed="20">20×</button>
+      </div>
+      <h4>异常上报测试</h4>
+      <div class="tests">
+        <button id="duplicate">重复一笔</button><button id="outage">单站断网</button
+        ><button id="outage1000">千站断网</button>
+      </div>
+      <p>断网 20 秒后重连，补传按换电完成时间统计。</p>
+      <div id="stats">
+        <span>本批重试<b id="retry">—</b></span><span>拦截重复<b id="ignored"></b></span><span>待回执<b id="pending"></b></span>
+        <span>已补传<b id="replays"></b></span>
+      </div>
+    </dialog>
+    <dialog id="archive" aria-label="批次记录">
+      <div class="bar"><h2>批次记录</h2>
+        <button id="closeArchive" aria-label="关闭记录"><svg><use href="#close"/></svg></button>
+      </div>
+      <div class="archiveHead"><p id="summary">正在读取账本…</p>
+        <div><button id="refresh">刷新</button><button id="download" disabled>导出 CSV</button></div>
+      </div>
+      <div id="records"></div>
+      <p class="footnote">按首次入库网关统计 · 北京时间 · 仅展示最近 20 批<br/>计时偏差较大时保留原始读数，延迟仅供排查。</p>
+    </dialog>
+    <dialog id="haPanel" aria-label="三机房容灾监控">
+      <div class="bar"><h2>三机房容灾监控</h2><button id="haClose" aria-label="关闭机房健康"><svg><use href="#close"/></svg></button></div>
+      <div class="haTop"><strong id="haNumber">—</strong><span>节点就绪</span><span id="haTime" role="status">正在探测</span></div>
+      <a class="monitor-link" target="_blank" rel="noopener" href="/monitor.html">查询换电流水、服务日志与告警 ↗</a>
+      <a class="monitor-link" href="/ops.html">运维中心 · 登录、对账与设备管理 ↗</a>
+      <div id="servers"></div>
+      <div id="edge"><div>站端在线<b id="edgeOnline">—</b></div><div>已生成<b id="edgeNew">—</b></div><div>待回执<b id="edgeWait">—</b></div><div>大屏连接<b id="edgeBoard">—</b></div></div>
+      <div id="transfer"><span>跨区接管 <b id="away">—</b> 站</span><span>备用发送 <b id="backupSent">—</b></span><span>备用回执 <b id="backupConfirmed">—</b></span></div>
+      <div id="haRows"></div>
+      <p class="haNote">每个机房监测 7 项核心服务，另列 4 条站组备用连接。跨区接管为当前连接到非首选机房的站数。备用发送和回执从站组启动起累计，切主时未确认的流水留在站端补发。</p>
+    </dialog>
+  </body>
+</html>

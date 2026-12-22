@@ -1,0 +1,12 @@
+# 6 GB 演示配置，保留双入口、两套 Prometheus / Alertmanager。
+services:
+  prometheus: &localprom
+    command: ["--config.file=/etc/prometheus/local.yaml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=12h","--storage.tsdb.retention.size=180MB","--query.max-concurrency=2"]
+    environment: {GOMEMLIMIT: 80MiB, GOMAXPROCS: "1"}
+  prometheus2: *localprom
+  otel1:
+    command: ["--config=/etc/collector/local.yaml"]
+  grafana2: {profiles: [ha]}
+  loki2: {profiles: [ha]}
+  tempo2: {profiles: [ha]}
+  otel2: {profiles: [ha]}

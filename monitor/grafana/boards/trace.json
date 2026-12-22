@@ -1,0 +1,134 @@
+{
+  "uid": "swap-trace",
+  "title": "SwapPulse · 单笔换电追踪",
+  "schemaVersion": 40,
+  "version": 1,
+  "timezone": "Asia/Shanghai",
+  "editable": false,
+  "tags": [
+    "SwapPulse",
+    "V14"
+  ],
+  "refresh": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Tempo · 各环节实际耗时",
+      "type": "traces",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "$trace",
+          "tableType": "traces",
+          "filters": [],
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          }
+        }
+      ],
+      "options": {},
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Loki · 按流水号查询",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "{service_name=~\"swap-.+\"} |= \"$swap\"",
+          "maxLines": 100,
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Ascending"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "全国换电大屏",
+      "url": "http://127.0.0.1:5410/",
+      "targetBlank": true
+    },
+    {
+      "type": "link",
+      "title": "流水追踪",
+      "url": "http://127.0.0.1:5410/monitor.html",
+      "targetBlank": true
+    },
+    {
+      "type": "link",
+      "title": "告警中心",
+      "url": "http://127.0.0.1:9412/",
+      "targetBlank": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "swap",
+        "label": "流水号",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0
+      },
+      {
+        "name": "trace",
+        "label": "Trace ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0
+      }
+    ]
+  }
+}

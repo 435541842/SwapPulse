@@ -1,0 +1,85 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+  evaluation_interval: 5s
+  external_labels:
+    environment: swappulse-v14
+rule_files: [/etc/prometheus/swap-rules.yaml]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093','alertmanager2:9093']
+scrape_configs:
+  - job_name: system
+    static_configs:
+      - targets: ['observer:8080','receiver:8080']
+  - job_name: monitoring
+    static_configs:
+      - targets: ['prometheus:9090', 'prometheus2:9090', 'tempo1:3200', 'tempo2:3200', 'loki1:3100', 'loki2:3100', 'otel1:8888', 'otel2:8888', 'alertmanager:9093', 'alertmanager2:9093', 'grafana:3000', 'grafana2:3000']
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: 'process_.*|go_memstats_alloc_bytes|otelcol_.*|tempo_distributor_spans_received_total|loki_distributor_lines_received_total|alertmanager_notifications_.*|prometheus_tsdb_head_series|grafana_api_response_status_total', action: keep}
+  - job_name: fleet
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs:
+      - targets: ['fleet0:8080','fleet1:8080','fleet2:8080','fleet3:8080']
+  - job_name: board
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs:
+      - targets: ['server1:8080']
+        labels: {dc: 'A'}
+      - targets: ['server2:8080']
+        labels: {dc: 'B'}
+      - targets: ['server3:8080']
+        labels: {dc: 'C'}
+  - job_name: ingress
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs:
+      - targets: ['server1:8100']
+        labels: {dc: 'A'}
+      - targets: ['server2:8100']
+        labels: {dc: 'B'}
+  - job_name: worker
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs:
+      - targets: ['server1:8110']
+        labels: {dc: 'A'}
+      - targets: ['server2:8111']
+        labels: {dc: 'B'}
+      - targets: ['server3:8110']
+        labels: {dc: 'C'}
+      - targets: ['server3:8111']
+        labels: {dc: 'C'}
+  - job_name: patroni
+    static_configs:
+      - targets: ['data1:8008']
+        labels: {dc: 'A'}
+      - targets: ['data2:8008']
+        labels: {dc: 'B'}
+      - targets: ['data3:8008']
+        labels: {dc: 'C'}
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: 'patroni_.*|etcd_server_.*|rabbitmq_queue_.*|rabbitmq_connections|rabbitmq_consumers|process_resident_memory_bytes', action: keep}
+  - job_name: etcd
+    static_configs:
+      - targets: ['data1:2379']
+        labels: {dc: 'A'}
+      - targets: ['data2:2379']
+        labels: {dc: 'B'}
+      - targets: ['data3:2379']
+        labels: {dc: 'C'}
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: 'patroni_.*|etcd_server_.*|rabbitmq_queue_.*|rabbitmq_connections|rabbitmq_consumers|process_resident_memory_bytes', action: keep}
+  - job_name: rabbit
+    static_configs:
+      - targets: ['data1:15692']
+        labels: {dc: 'A'}
+      - targets: ['data2:15692']
+        labels: {dc: 'B'}
+      - targets: ['data3:15692']
+        labels: {dc: 'C'}
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: 'patroni_.*|etcd_server_.*|rabbitmq_queue_.*|rabbitmq_connections|rabbitmq_consumers|process_resident_memory_bytes', action: keep}

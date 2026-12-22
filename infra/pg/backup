@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+umask 077
+primary(){
+ for i in 1 2 3; do
+   if python3 -c "import urllib.request; urllib.request.urlopen('http://pg$i:8008/primary',timeout=2)" 2>/dev/null;then echo pg$i;return 0;fi
+ done
+ return 1
+}
+backup(){
+ node=$(primary) || exit 1
+ stamp=$(date -u +%Y%m%dT%H%M%SZ)
+ dir="/base/staging-$stamp"
+ pg_basebackup -h "$node" -U replicator --no-password --checkpoint=fast -X stream --manifest-checksums=SHA256 -D "$dir"
+ pg_verifybackup "$dir"
+ mv "$dir" "/base/$stamp"
+ echo "$stamp" > /base/LATEST.tmp
+ mv /base/LATEST.tmp /base/LATEST
+ echo "verified $stamp $node"
+}
+case "$1" in
+ once) backup;;
+ schedule)
+   while :;do
+      if [ ! -f /base/LATEST ] || [ -n "$(find /base/LATEST -mmin +359)" ];then
+        "$0" once || echo "backup failed; retrying" >&2
+      fi
+      sleep 300
+   done;;
+ recover)
+   # 在独立容器恢复。只读挂载备份，绝不写入在线集群或复用 Patroni 配置。
+   stamp=$2; target=$3
+   echo "$stamp"|grep -Eq '^[0-9]{8}T[0-9]{6}Z$'
+   echo "$target"|grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?[+]00$'
+   pg_verifybackup "/base/$stamp"
+   work=$(mktemp -d /tmp/recover.XXXXXX)
+   cp -a "/base/$stamp/." "$work/"
+   cd "$work"
+   : > postgresql.auto.conf
+   printf 'local all all trust\n' > pg_hba.conf
+   cat > postgresql.conf <<EOF
+listen_addresses=''
+unix_socket_directories='/tmp'
+archive_mode=off
+restore_command='gzip -dc /wal/%f.gz > %p'
+recovery_target_time='$target'
+recovery_target_action=promote
+max_connections=100
+max_wal_senders=20
+max_replication_slots=20
+EOF
+   touch recovery.signal
+   pg_ctl -D "$work" -t 100 -l /tmp/restore.log start || { tail -14 /tmp/restore.log >&2;exit 1; }
+   trap 'pg_ctl -D "$work" -m fast stop >/dev/null' EXIT
+   until [ "$(psql -h /tmp -U postgres -d swaps -Atc 'select pg_is_in_recovery()')" = f ];do sleep 1;done
+   psql -X -v ON_ERROR_STOP=1 -h /tmp -U postgres -d swaps -At -f -
+   ;;
+ *) exit 2;;
+esac

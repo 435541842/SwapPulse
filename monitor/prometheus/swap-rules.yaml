@@ -1,0 +1,81 @@
+groups:
+  - name: swap.health
+    rules:
+      - alert: SwapSiteDown
+        expr: sum by(dc) (up{job=~"board|patroni|etcd|rabbit"}) == 0
+        for: 10s
+        labels: {severity: critical}
+        annotations:
+          summary: '机房 {{ $labels.dc }} 的四类服务均不可达'
+      - alert: SwapGatewayDown
+        expr: (swap_gateway_ready == 0) or (up{job="ingress"} == 0)
+        for: 10s
+        labels: {severity: warning}
+        annotations:
+          summary: '机房 {{ $labels.dc }} 网关未就绪'
+      - alert: SwapBacklog
+        expr: sum(swap_outbox_pending) > 500
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: '站端持续积压超过 500 笔'
+      - alert: SwapNoPrimary
+        expr: (sum(patroni_primary) == 0) or absent(patroni_primary)
+        for: 10s
+        labels: {severity: critical}
+        annotations:
+          summary: '未检测到 PostgreSQL 主库'
+      - alert: SwapPrimaryChanged
+        expr: (patroni_primary == 1) and (changes(patroni_primary[2m]) > 0)
+        for: 5s
+        labels: {severity: info}
+        annotations:
+          summary: '机房 {{ $labels.dc }} 的 PostgreSQL 节点已升为主库'
+      - alert: SwapQueueBlocked
+        expr: max by(partition) (swap_queue_depth) > 2000
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: '队列分区 {{ $labels.partition }} 持续积压'
+      - alert: SwapMonitoringDown
+        expr: up{job=~"monitoring|system"} == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: '监控目标 {{ $labels.instance }} 无响应'
+      - alert: SwapStationsMissing
+        expr: (sum(swap_station_connections) < 9775) or absent(swap_station_connections)
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: '站点专用连接持续低于 9775 条'
+      - alert: SwapDeadLetters
+        expr: max(swap_open_dead_letters) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations:
+          summary: '异常队列存在未处理记录'
+      - alert: SwapLedgerMismatch
+        expr: max(swap_reconcile_mismatch) > 0
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: '流水与汇总不一致'
+      - alert: SwapReconcileStale
+        expr: time() - max(swap_reconcile_timestamp) > 180
+        for: 15s
+        labels: {severity: warning}
+        annotations:
+          summary: '超过三分钟未完成对账'
+      - alert: SwapCircuitOpen
+        expr: max(swap_commit_circuit_open) > 0
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: '写库熔断持续开启'
+      - alert: SwapDeliveryBacklog
+        expr: max(swap_alert_pending) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations:
+          summary: '外发告警尚未送达'

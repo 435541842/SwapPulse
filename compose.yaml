@@ -1,0 +1,714 @@
+name: swappulse-v14
+x-restart: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "2"}
+# 应用容器共享编译产物，用 command 指定 Program.cs 注册的后台角色。
+x-net: &net
+  <<: *defaults
+  image: swappulse-v14:local
+  pull_policy: never
+  environment: &dotnet
+    INTERNAL_KEY: ${INTERNAL_KEY:?}
+    DOTNET_PROCESSOR_COUNT: "3"
+    DOTNET_gcServer: "0"
+    DOTNET_GCConserveMemory: "7"
+    MALLOC_TRIM_THRESHOLD_: "131072"
+    MALLOC_ARENA_MAX: "2"
+    ASPNETCORE_HTTP_PORTS: "8080"
+    Logging__LogLevel__Default: Warning
+    OTLP_URL: http://collector:4318
+    OTEL_BSP_MAX_QUEUE_SIZE: "32768"
+    OTEL_BSP_MAX_EXPORT_BATCH_SIZE: "512"
+    OTEL_BSP_SCHEDULE_DELAY: "1000"
+    OTEL_BLRP_MAX_QUEUE_SIZE: "16384"
+    OTEL_BLRP_SCHEDULE_DELAY: "1000"
+  ulimits:
+    nofile: {soft: 65536, hard: 65536}
+x-ingress: &ingress
+  <<: *net
+  command: [ingress]
+  volumes: ["keys-ingress:/pki:ro", "registry:/registry:ro"]
+x-worker: &worker
+  <<: *net
+  command: [worker]
+  volumes: ["keys-worker:/pki:ro"]
+x-fleet: &fleet
+  <<: *net
+  # 由 Docker init 转发信号、回收站端子进程。
+  init: true
+  command: [fleet]
+  networks: [stations, control]
+x-pg: &pg
+  <<: *defaults
+  image: swappulse-v14-pg:local
+  pull_policy: never
+  stop_grace_period: 30s
+  environment: &pg-env
+    DB_PASSWORD: ${DB_PASSWORD:?}
+    PATRONI_SUPERUSER_PASSWORD: ${PG_ADMIN:?}
+    PATRONI_REPLICATION_PASSWORD: ${REPL_PASSWORD:?}
+    PATRONI_LOG_LEVEL: WARNING
+x-mq: &mq
+  <<: *defaults
+  image: swappulse-v14-mq:local
+  pull_policy: never
+  environment: &mq-env
+    RABBITMQ_ERLANG_COOKIE: ${MQ_COOKIE:?}
+    RABBITMQ_DEFAULT_USER: swaps
+    RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:?}
+    RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2 +A 8 +sbwt none +sbwtdcpu none +sbwtdio none"
+x-broker: &broker
+  <<: *defaults
+  image: swappulse-v14-broker:local
+  ulimits:
+    nofile: {soft: 65536, hard: 65536}
+  environment: &broker-env
+    EMQX_NODE__COOKIE: ${NODE_COOKIE:?}
+    EMQX_DASHBOARD__DEFAULT_PASSWORD: ${ADMIN_PASSWORD:?}
+    # 同一故障域突然消失时避免保留约两分钟的失效分发路由。三节点必须一致。
+    EMQX_NODE__DIST_NET_TICKTIME: "12s"
+    EMQX_CLUSTER__DISCOVERY_STRATEGY: static
+    EMQX_CLUSTER__STATIC__SEEDS: '["emqx@broker1.internal","emqx@broker2.internal","emqx@broker3.internal"]'
+    EMQX_LISTENERS__TCP__DEFAULT__ENABLE: "false"
+    EMQX_LISTENERS__WS__DEFAULT__ENABLE: "false"
+    EMQX_LISTENERS__WSS__DEFAULT__ENABLE: "false"
+    EMQX_LISTENERS__SSL__DEFAULT__MAX_CONNECTIONS: "18000"
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__ENABLE_CRL_CHECK: "true"
+    EMQX_CRL_CACHE__REFRESH_INTERVAL: 1m
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__REUSE_SESSIONS: "false"
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__VERIFY: verify_peer
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__FAIL_IF_NO_PEER_CERT: "true"
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CACERTFILE: /pki/ca.crt
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE: /pki/mqtt.crt
+    EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE: /pki/mqtt.pem
+    EMQX_MQTT__PEER_CERT_AS_USERNAME: cn
+    EMQX_AUTHORIZATION__NO_MATCH: deny
+    EMQX_AUTHORIZATION__DENY_ACTION: disconnect
+    EMQX_AUTHORIZATION__SOURCES: '[{type=file,enable=true,path="/opt/emqx/etc/swap-acl.conf"}]'
+    EMQX_MQTT__MAX_INFLIGHT: "256"
+    EMQX_MQTT__MAX_MQUEUE_LEN: "20000"
+    EMQX_TELEMETRY__ENABLE: "false"
+    EMQX_LOG__CONSOLE__LEVEL: warning
+    # 本机内存紧张，用系统分配器减少 Erlang 预留的空闲页。
+    ERL_FLAGS: "+S 2:2 +A 8 +Mea min"
+    MALLOC_ARENA_MAX: "2"
+    MALLOC_TRIM_THRESHOLD_: "131072"
+    EMQX_API_KEY__BOOTSTRAP_FILE: /tmp/monitor.key
+    MONITOR_KEY: ${ADMIN_PASSWORD:?}
+  entrypoint: ["/bin/bash","-ec"]
+  command:
+    - |
+      umask 077
+      printf 'swapobserver:%s\n' "$$MONITOR_KEY" >/tmp/monitor.key
+      exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
+x-cache: &cache
+  <<: *defaults
+  image: swappulse-v14-cache:local
+  pull_policy: never
+  environment: &cache-env
+    CACHE_PASSWORD: ${CACHE_PASSWORD:?}
+    REDISCLI_AUTH: ${CACHE_PASSWORD:?}
+# 每台服务器共享一个真实网络命名空间，业务进程监听不同端口。
+x-host: &host
+  <<: *defaults
+  image: mcr.microsoft.com/dotnet/aspnet:10.0
+  command: ["sleep","infinity"]
+x-board: &board
+  <<: *net
+  command: [dashboard]
+  volumes: ["registry:/registry", "directory:/directory:ro", "oidc:/oidc", "automation:/automation:ro"]
+  environment: &board-env
+    <<: *dotnet
+    DB_PASSWORD: ${DB_PASSWORD:?}
+    MQ_PASSWORD: ${MQ_PASSWORD:?}
+    CACHE_PASSWORD: ${CACHE_PASSWORD:?}
+    MONITOR_KEY: ${ADMIN_PASSWORD:?}
+    SWAP_ISSUER: ${SWAP_ISSUER:-https://127.0.0.1:5450}
+    SWAP_CLIENT_ID: ${SWAP_CLIENT_ID:-}
+    SWAP_CLIENT_SECRET: ${SWAP_CLIENT_SECRET:-}
+x-lb: &lb
+  <<: *defaults
+  image: swappulse-v14-lb:local
+  volumes: ["keys-web:/web:ro"]
+  pull_policy: never
+  networks: [stations, web]
+
+x-edge: &edge
+  <<: *defaults
+  image: swappulse-v14-edge:local
+  pull_policy: never
+  ulimits:
+    nofile: {soft: 65536, hard: 65536}
+
+x-observe: &observe
+  <<: *defaults
+  pull_policy: never
+  environment:
+    GOMAXPROCS: "2"
+    GOMEMLIMIT: 160MiB
+
+services:
+  key-init:
+    image: swappulse-v14:local
+    profiles: [init]
+    network_mode: none
+    command: [update-service]
+    volumes: [automation:/automation]
+  idp:
+    <<: *defaults
+    image: swappulse-v14:local
+    command: [identity]
+    environment: {DOTNET_PROCESSOR_COUNT: "1", DOTNET_gcServer: "0", Logging__LogLevel__Default: Warning}
+    networks: [default,web]
+    ports: ["127.0.0.1:5450:5450"]
+    volumes: [identity:/identity,directory:/directory,keys-idp:/pki:ro,oidc:/oidc:ro]
+  crl:
+    <<: *defaults
+    image: swappulse-v14:local
+    command: [crl]
+    environment: {ASPNETCORE_HTTP_PORTS: "8080",DOTNET_PROCESSOR_COUNT: "1",Logging__LogLevel__Default: Warning}
+    volumes: [crldata:/crl:ro]
+  pki:
+    image: swappulse-v14:local
+    profiles: ["init"]
+    network_mode: none
+    command: [pki]
+    volumes:
+      - keys-ca:/keys/ca
+      - keys-idp:/keys/idp
+      - identity:/identity
+      - oidc:/oidc
+      - crldata:/crl
+      - keys-web:/keys/web
+      - keys-broker:/keys/broker
+      - keys-ingress:/keys/ingress
+      - keys-worker:/keys/worker
+      - keys-fleet0:/keys/fleet0
+      - keys-fleet1:/keys/fleet1
+      - keys-fleet2:/keys/fleet2
+      - keys-fleet3:/keys/fleet3
+  backup:
+    <<: *defaults
+    image: swappulse-v14-pg:local
+    user: postgres
+    entrypoint: ["/usr/local/bin/backup"]
+    command: [schedule]
+    environment: {PGPASSWORD: "${REPL_PASSWORD:?}"}
+    volumes: ["wal:/wal:ro","base:/base"]
+  recovery:
+    image: swappulse-v14-pg:local
+    user: postgres
+    profiles: ["restore"]
+    network_mode: none
+    entrypoint: ["/usr/local/bin/backup"]
+    volumes: ["wal:/wal:ro","base:/base:ro"]
+  walinit:
+    image: postgres:17-alpine
+    profiles: ["init"]
+    network_mode: none
+    user: root
+    entrypoint: ["sh","-ec","chown postgres:postgres /wal /base; chmod 700 /wal /base"]
+    volumes: ["wal:/wal","base:/base"]
+  # 机房 A · 独立入口、应用机、接入机和数据机。三类主机分别有自己的网络栈。
+  edge1:
+    <<: *edge
+    labels: {swap.dc: "1"}
+    networks: [stations, lan1]
+  server1:
+    <<: *host
+    labels: {swap.dc: "1"}
+    networks:
+      default:
+        aliases: [board1]
+      control: {}
+      lan1:
+        aliases: [local-app]
+  mqtt1:
+    <<: *host
+    labels: {swap.dc: "1"}
+    networks:
+      default:
+        aliases: [broker1, broker1.internal]
+      lan1:
+        aliases: [local-mqtt]
+  data1:
+    <<: *host
+    hostname: mq1
+    labels: {swap.dc: "1"}
+    networks:
+      default:
+        aliases: [pg1, etcd1, mq1, rc1, rc6]
+  etcd1:
+    network_mode: service:data1
+    labels: {swap.dc: "1"}
+    <<: *defaults
+    image: quay.io/coreos/etcd:v3.5.21
+    environment: {GOMAXPROCS: "2"}
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd1
+      - --data-dir=/data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd1:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=swap14
+      - --heartbeat-interval=300
+      - --election-timeout=3000
+      - --auto-compaction-retention=1
+      - --log-level=warn
+    volumes: [etcd1-data:/data]
+  pg1:
+    network_mode: service:data1
+    labels: {swap.dc: "1"}
+    <<: *pg
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg1
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
+    volumes: [pg1-data:/var/lib/postgresql/data, "wal:/wal"]
+  mq1:
+    network_mode: service:data1
+    labels: {swap.dc: "1"}
+    <<: *mq
+    environment: {<<: *mq-env, RABBITMQ_NODENAME: rabbit@mq1}
+    volumes: [mq1-data:/var/lib/rabbitmq]
+  broker1:
+    network_mode: service:mqtt1
+    labels: {swap.dc: "1"}
+    <<: *broker
+    environment: {<<: *broker-env, EMQX_NODE__NAME: emqx@broker1.internal}
+    volumes: [broker1-data:/opt/emqx/data, "keys-broker:/pki:ro"]
+  rc1:
+    network_mode: service:data1
+    labels: {swap.dc: "1"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc1, CACHE_PORT: "6379"}
+    volumes: [rc1-data:/data]
+  rc6:
+    network_mode: service:data1
+    labels: {swap.dc: "1"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc6, CACHE_PORT: "6380"}
+    volumes: [rc6-data:/data]
+  board1:
+    network_mode: service:server1
+    labels: {swap.dc: "1"}
+    <<: *board
+    environment: {<<: *board-env, BOARD_ID: "board1"}
+  ingress0:
+    network_mode: service:server1
+    labels: {swap.dc: "1"}
+    <<: *ingress
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8100", GATEWAY_ID: "0", MQ_PASSWORD: "${MQ_PASSWORD:?}"}
+  worker0a:
+    network_mode: service:server1
+    labels: {swap.dc: "1"}
+    <<: *worker
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8110", PARTITION: "0", WORKER_NAME: "worker0a", MQ_PASSWORD: "${MQ_PASSWORD:?}", DB_PASSWORD: "${DB_PASSWORD:?}"}
+  # 机房 B · 独立入口、应用机、接入机和数据机。三类主机分别有自己的网络栈。
+  edge2:
+    <<: *edge
+    labels: {swap.dc: "2"}
+    networks: [stations, lan2]
+  server2:
+    <<: *host
+    labels: {swap.dc: "2"}
+    networks:
+      default:
+        aliases: [board2]
+      control: {}
+      lan2:
+        aliases: [local-app]
+  mqtt2:
+    <<: *host
+    labels: {swap.dc: "2"}
+    networks:
+      default:
+        aliases: [broker2, broker2.internal]
+      lan2:
+        aliases: [local-mqtt]
+  data2:
+    <<: *host
+    hostname: mq2
+    labels: {swap.dc: "2"}
+    networks:
+      default:
+        aliases: [pg2, etcd2, mq2, rc2, rc4]
+  etcd2:
+    network_mode: service:data2
+    labels: {swap.dc: "2"}
+    <<: *defaults
+    image: quay.io/coreos/etcd:v3.5.21
+    environment: {GOMAXPROCS: "2"}
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd2
+      - --data-dir=/data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd2:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd2:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=swap14
+      - --heartbeat-interval=300
+      - --election-timeout=3000
+      - --auto-compaction-retention=1
+      - --log-level=warn
+    volumes: [etcd2-data:/data]
+  pg2:
+    network_mode: service:data2
+    labels: {swap.dc: "2"}
+    <<: *pg
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg2
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg2:5432
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg2:8008
+    volumes: [pg2-data:/var/lib/postgresql/data, "wal:/wal"]
+  mq2:
+    network_mode: service:data2
+    labels: {swap.dc: "2"}
+    <<: *mq
+    environment: {<<: *mq-env, RABBITMQ_NODENAME: rabbit@mq2}
+    volumes: [mq2-data:/var/lib/rabbitmq]
+  broker2:
+    network_mode: service:mqtt2
+    labels: {swap.dc: "2"}
+    <<: *broker
+    environment: {<<: *broker-env, EMQX_NODE__NAME: emqx@broker2.internal}
+    volumes: [broker2-data:/opt/emqx/data, "keys-broker:/pki:ro"]
+  rc2:
+    network_mode: service:data2
+    labels: {swap.dc: "2"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc2, CACHE_PORT: "6379"}
+    volumes: [rc2-data:/data]
+  rc4:
+    network_mode: service:data2
+    labels: {swap.dc: "2"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc4, CACHE_PORT: "6380"}
+    volumes: [rc4-data:/data]
+  board2:
+    network_mode: service:server2
+    labels: {swap.dc: "2"}
+    <<: *board
+    environment: {<<: *board-env, BOARD_ID: "board2"}
+  ingress1:
+    network_mode: service:server2
+    labels: {swap.dc: "2"}
+    <<: *ingress
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8100", GATEWAY_ID: "1", MQ_PASSWORD: "${MQ_PASSWORD:?}"}
+  worker1b:
+    network_mode: service:server2
+    labels: {swap.dc: "2"}
+    <<: *worker
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8111", PARTITION: "1", WORKER_NAME: "worker1b", MQ_PASSWORD: "${MQ_PASSWORD:?}", DB_PASSWORD: "${DB_PASSWORD:?}"}
+  # 机房 C · 独立入口、应用机、接入机和数据机。三类主机分别有自己的网络栈。
+  edge3:
+    <<: *edge
+    labels: {swap.dc: "3"}
+    networks: [stations, lan3]
+  server3:
+    <<: *host
+    labels: {swap.dc: "3"}
+    networks:
+      default:
+        aliases: [board3]
+      control: {}
+      lan3:
+        aliases: [local-app]
+  mqtt3:
+    <<: *host
+    labels: {swap.dc: "3"}
+    networks:
+      default:
+        aliases: [broker3, broker3.internal]
+      lan3:
+        aliases: [local-mqtt]
+  data3:
+    <<: *host
+    hostname: mq3
+    labels: {swap.dc: "3"}
+    networks:
+      default:
+        aliases: [pg3, etcd3, mq3, rc3, rc5]
+  etcd3:
+    network_mode: service:data3
+    labels: {swap.dc: "3"}
+    <<: *defaults
+    image: quay.io/coreos/etcd:v3.5.21
+    environment: {GOMAXPROCS: "2"}
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd3
+      - --data-dir=/data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd3:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd3:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-token=swap14
+      - --heartbeat-interval=300
+      - --election-timeout=3000
+      - --auto-compaction-retention=1
+      - --log-level=warn
+    volumes: [etcd3-data:/data]
+  pg3:
+    network_mode: service:data3
+    labels: {swap.dc: "3"}
+    <<: *pg
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg3
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg3:5432
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg3:8008
+    volumes: [pg3-data:/var/lib/postgresql/data, "wal:/wal"]
+  mq3:
+    network_mode: service:data3
+    labels: {swap.dc: "3"}
+    <<: *mq
+    environment: {<<: *mq-env, RABBITMQ_NODENAME: rabbit@mq3}
+    volumes: [mq3-data:/var/lib/rabbitmq]
+  broker3:
+    network_mode: service:mqtt3
+    labels: {swap.dc: "3"}
+    <<: *broker
+    environment: {<<: *broker-env, EMQX_NODE__NAME: emqx@broker3.internal}
+    volumes: [broker3-data:/opt/emqx/data, "keys-broker:/pki:ro"]
+  rc3:
+    network_mode: service:data3
+    labels: {swap.dc: "3"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc3, CACHE_PORT: "6379"}
+    volumes: [rc3-data:/data]
+  rc5:
+    network_mode: service:data3
+    labels: {swap.dc: "3"}
+    <<: *cache
+    environment: {<<: *cache-env, CACHE_NODE: rc5, CACHE_PORT: "6380"}
+    volumes: [rc5-data:/data]
+  board3:
+    network_mode: service:server3
+    labels: {swap.dc: "3"}
+    <<: *board
+    environment: {<<: *board-env, BOARD_ID: "board3"}
+  worker0c:
+    network_mode: service:server3
+    labels: {swap.dc: "3"}
+    <<: *worker
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8110", PARTITION: "0", WORKER_NAME: "worker0c", MQ_PASSWORD: "${MQ_PASSWORD:?}", DB_PASSWORD: "${DB_PASSWORD:?}"}
+  worker1c:
+    network_mode: service:server3
+    labels: {swap.dc: "3"}
+    <<: *worker
+    environment: {<<: *dotnet, ASPNETCORE_HTTP_PORTS: "8111", PARTITION: "1", WORKER_NAME: "worker1c", MQ_PASSWORD: "${MQ_PASSWORD:?}", DB_PASSWORD: "${DB_PASSWORD:?}"}
+  # 浏览器外部入口指向三地代理。站端自己选机房，不依赖这两个入口。
+  access1:
+    <<: *lb
+    ports: ["127.0.0.1:5410:8080","127.0.0.1:5412:8443"]
+  access2:
+    <<: *lb
+    ports: ["127.0.0.1:5411:8080","127.0.0.1:5413:8443"]
+  # 模拟站端和服务器相互独立。
+  fleet0:
+    <<: *fleet
+    environment: {<<: *dotnet, MALLOC_ARENA_MAX: "2", DOTNET_GCConserveMemory: "7", DOTNET_GCRetainVM: "0", FLEET_ID: "0"}
+    volumes: ["edge0:/edge", "keys-fleet0:/pki:ro", "registry:/registry:ro"]
+  fleet1:
+    <<: *fleet
+    environment: {<<: *dotnet, MALLOC_ARENA_MAX: "2", DOTNET_GCConserveMemory: "7", DOTNET_GCRetainVM: "0", FLEET_ID: "1"}
+    volumes: ["edge1:/edge", "keys-fleet1:/pki:ro", "registry:/registry:ro"]
+  fleet2:
+    <<: *fleet
+    environment: {<<: *dotnet, MALLOC_ARENA_MAX: "2", DOTNET_GCConserveMemory: "7", DOTNET_GCRetainVM: "0", FLEET_ID: "2"}
+    volumes: ["edge2:/edge", "keys-fleet2:/pki:ro", "registry:/registry:ro"]
+  fleet3:
+    <<: *fleet
+    environment: {<<: *dotnet, MALLOC_ARENA_MAX: "2", DOTNET_GCConserveMemory: "7", DOTNET_GCRetainVM: "0", FLEET_ID: "3"}
+    volumes: ["edge3:/edge", "keys-fleet3:/pki:ro", "registry:/registry:ro"]
+
+  # 监控面保留在机房之外，不会随某个 swap.dc 一起停止。宿主机端口仅绑定本机。
+  observer:
+    <<: *net
+    command: [observer]
+    cgroup: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes:
+      - /sys/fs/cgroup:/cg:ro
+      - /proc/meminfo:/vm/meminfo:ro
+      - /proc/stat:/vm/stat:ro
+      - inbox:/state
+  receiver:
+    <<: *defaults
+    image: swappulse-v14:local
+    pull_policy: never
+    command: [receiver]
+    networks: [default,web]
+    volumes: [notify:/notify]
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      DOTNET_PROCESSOR_COUNT: "1"
+      Logging__LogLevel__Default: Warning
+      HOOK_KEY: ${HOOK_KEY:?}
+      SWAP_ALERT_WEBHOOK_URL: ${SWAP_ALERT_WEBHOOK_URL:-}
+      SWAP_WEBHOOK_TOKEN: ${SWAP_WEBHOOK_TOKEN:-}
+  mfront1: &mfront
+    <<: *defaults
+    image: swappulse-v14-router:local
+    pull_policy: never
+    ports: ["127.0.0.1:3411:3000","127.0.0.1:9411:9090","127.0.0.1:9412:9093"]
+    networks:
+      default: {aliases: [telemetry, collector, tempo, loki]}
+      control: {aliases: [collector]}
+      web: {}
+  mfront2:
+    <<: *mfront
+    ports: ["127.0.0.1:3412:3000","127.0.0.1:9413:9090","127.0.0.1:9414:9093"]
+  prometheus: &prometheus
+    <<: *observe
+    image: swappulse-v14-prometheus:local
+    command: ["--config.file=/etc/prometheus/config.yaml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=24h","--storage.tsdb.retention.size=300MB","--query.max-concurrency=4"]
+    networks: [default,control,web]
+    volumes: [prom-data:/prometheus]
+  prometheus2:
+    <<: *prometheus
+    volumes: [prom-data2:/prometheus]
+  alertmanager: &alertmanager
+    <<: *observe
+    image: swappulse-v14-alertmanager:local
+    command: ["--config.file=/etc/alertmanager/config.yaml","--storage.path=/alertmanager","--cluster.listen-address=0.0.0.0:9094","--cluster.peer=alertmanager2:9094","--cluster.peer-timeout=5s"]
+    volumes: [alert-data:/alertmanager]
+    networks: [default,web]
+    environment: {HOOK_KEY: "${HOOK_KEY:?}", GOMAXPROCS: "1", GOMEMLIMIT: 80MiB}
+  alertmanager2:
+    <<: *alertmanager
+    command: ["--config.file=/etc/alertmanager/config.yaml","--storage.path=/alertmanager","--cluster.listen-address=0.0.0.0:9094","--cluster.peer=alertmanager:9094","--cluster.peer-timeout=5s"]
+    volumes: [alert-data2:/alertmanager]
+  tempo1: &tempo1
+    <<: *observe
+    image: swappulse-v14-tempo:local
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes: [tempo-data:/var/tempo]
+    environment: {GOMAXPROCS: "2", GOMEMLIMIT: 310MiB}
+  tempo2:
+    <<: *tempo1
+    volumes: [tempo-data2:/var/tempo]
+  loki1: &loki1
+    <<: *observe
+    image: swappulse-v14-loki:local
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes: [loki-data:/loki]
+    environment: {GOMAXPROCS: "2", GOMEMLIMIT: 230MiB}
+  loki2:
+    <<: *loki1
+    volumes: [loki-data2:/loki]
+  otel1: &otel1
+    <<: *observe
+    image: swappulse-v14-collector:local
+    command: ["--config=/etc/collector/config.yaml"]
+    networks: [default,control]
+  otel2:
+    <<: *otel1
+  grafana: &grafana
+    <<: *observe
+    image: swappulse-v14-grafana:local
+    networks: [default,web]
+    volumes: [grafana-data:/var/lib/grafana]
+    environment:
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 240MiB
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/boards/overview.json
+      GF_LOG_LEVEL: warn
+  grafana2:
+    <<: *grafana
+    volumes: [grafana-data2:/var/lib/grafana]
+  initvol:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    profiles: ["init"]
+    network_mode: none
+    volumes: [tempo-data:/var/tempo, tempo-data2:/var/tempo2, loki-data:/loki, loki-data2:/loki2, prom-data:/prometheus, prom-data2:/prometheus2, alert-data:/alertmanager, alert-data2:/alertmanager2, grafana-data:/var/lib/grafana, grafana-data2:/var/lib/grafana2]
+    command: ["sh","-ec","chown 10001:10001 /var/tempo /var/tempo2 /loki /loki2; chown 65534:65534 /prometheus /prometheus2 /alertmanager /alertmanager2; chown 472:0 /var/lib/grafana /var/lib/grafana2"]
+
+networks:
+  # 三个机房专属局域网，站端与浏览器只能通过各自的 edge 进入。default 是跨机房专网。
+  lan1: {internal: true, ipam: {config: [{subnet: 10.211.142.0/24}]}}
+  lan2: {internal: true, ipam: {config: [{subnet: 10.211.143.0/24}]}}
+  lan3: {internal: true, ipam: {config: [{subnet: 10.211.144.0/24}]}}
+  stations: {internal: true, ipam: {config: [{subnet: 10.211.140.0/24}]}}
+  control: {internal: true, ipam: {config: [{subnet: 10.211.145.0/24}]}}
+  web: {ipam: {config: [{subnet: 10.211.141.0/24}]}}
+  default:
+    ipam: {config: [{subnet: 10.211.146.0/24}]}
+    internal: true
+volumes:
+  etcd1-data:
+  etcd2-data:
+  etcd3-data:
+  pg1-data:
+  pg2-data:
+  pg3-data:
+  mq1-data:
+  mq2-data:
+  mq3-data:
+  broker1-data:
+  broker2-data:
+  broker3-data:
+  rc1-data:
+  rc2-data:
+  rc3-data:
+  rc4-data:
+  rc5-data:
+  rc6-data:
+  edge0:
+  edge1:
+  edge2:
+  edge3:
+  inbox:
+  prom-data:
+  alert-data:
+  loki-data:
+  tempo-data:
+  grafana-data:
+
+  registry:
+  wal:
+  base:
+  keys-ca:
+  keys-web:
+  keys-broker:
+  keys-ingress:
+  keys-worker:
+  keys-fleet0:
+  keys-fleet1:
+  keys-fleet2:
+  keys-fleet3:
+  notify:
+  prom-data2:
+  alert-data2:
+  tempo-data2:
+  loki-data2:
+  grafana-data2:
+  keys-idp:
+  identity:
+  oidc:
+  automation:
+  crldata:
+  directory:

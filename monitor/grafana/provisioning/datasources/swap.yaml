@@ -1,0 +1,47 @@
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prom
+    url: http://telemetry:9090
+    isDefault: true
+    access: proxy
+    editable: false
+    jsonData:
+      timeInterval: 5s
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    access: proxy
+    editable: false
+    url: http://tempo:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: true
+        spanStartTimeShift: '-1m'
+        spanEndTimeShift: '1m'
+        tags:
+          - {key: service.name, value: service_name}
+  - name: Loki
+    type: loki
+    uid: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 300
+      derivedFields:
+        - name: TraceID
+          matcherRegex: 'trace_id=([a-f0-9]{32})'
+          datasourceUid: tempo
+          url: '$${__value.raw}'
+  - name: Alertmanager
+    type: alertmanager
+    uid: alerts
+    access: proxy
+    url: http://telemetry:9093
+    editable: false
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false

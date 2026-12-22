@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+# 只在完整写入后发布归档，重复提交同名段时检查内容。
+dest="/wal/$2.gz"
+if [ -f "$dest" ]; then gzip -dc "$dest" | cmp - "$1"; exit; fi
+umask 077
+tmp=$(mktemp /wal/.segment.XXXXXX)
+gzip -1c "$1" > "$tmp"
+ln "$tmp" "$dest" || { gzip -dc "$dest" | cmp - "$1"; }
+unlink "$tmp"

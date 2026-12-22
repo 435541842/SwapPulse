@@ -1,0 +1,6 @@
+prom/prometheus:v3.5.0
+prom/alertmanager:v0.28.1
+grafana/tempo:2.8.2
+grafana/loki:3.5.5
+grafana/grafana:12.3.3
+otel/opentelemetry-collector:0.139.0

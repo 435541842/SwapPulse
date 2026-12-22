@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运维中心 · SwapPulse</title><link rel="stylesheet" href="ops.css"></head>
+<body><main>
+<header><div><small>SWAPPULSE　/　V14.0</small><h1>换电运维中心</h1></div><nav><a href="/">全国大屏</a><a href="/monitor.html">流水追踪</a><a href="http://127.0.0.1:3411/d/swap-overview" target="_blank" rel="noopener">Grafana ↗</a></nav></header>
+<section class="overview"><div class="line"><h2>全国接入概况</h2><span id="fresh" role="status">正在获取快照</span></div>
+<div class="stats"><div>在线站点<b id="online">—</b></div><div>累计换电<b id="total">—</b></div><div>待回执<b id="pending">—</b></div><div>就绪网关<b id="gates">—</b></div></div>
+<div id="groups" class="stats"></div></section>
+<section id="signin"><div class="line"><h2 id="identity">管理登录</h2><a id="tls" class="primary" href="https://127.0.0.1:5412/ops.html">前往 HTTPS 登录 ↗</a><button id="out" hidden>退出</button></div>
+<p id="hint">当前入口只读。管理操作需使用 HTTPS，登录前请确认浏览器信任本机演示证书。</p>
+<div id="login" hidden><a class="primary" href="/sso">使用员工账号登录 ↗</a></div>
+<p id="msg" role="alert"></p></section>
+<section id="account" hidden><div class="line"><h2>账本核对</h2><button id="check" hidden>立即对账</button></div><p id="verdict"></p><div class="stats" id="ledger"></div></section>
+<div class="columns"><section><div class="line"><h2>告警动态</h2><a href="http://127.0.0.1:9412/" target="_blank" rel="noopener">Alertmanager ↗</a></div><div id="alerts"></div></section>
+<section><h2>监控入口</h2><p>主、备入口均自动选择健康的监控副本。</p><div id="routes"></div><p id="delivery"></p></section></div>
+<div id="admin" hidden>
+<section><div class="line"><h2>换电订单</h2><span>最近 60 笔 · 仅完成的订单计数</span></div>
+<form id="search"><label>站号<input id="site" type="number" min="1" max="9873" placeholder="全部"></label><label>订单编号<input id="order" maxlength="96" placeholder="完整编号"></label><button>查询订单</button></form>
+<div id="orders"></div><details><summary id="exceptions">订单冲突</summary><div id="conflicts"></div></details></section>
+<div class="columns"><section><h2>业务对账</h2><p>按北京时间核对当天的成功订单。导入完整 JSON 清单将覆盖当天的上次导入。</p>
+<form id="source"><label>业务日<input id="day" type="date" required></label><button>查看差异</button></form>
+<details><summary>导入业务方清单</summary><p>最多 10 万条，格式示例</p><pre>[{"station":1,"code":"ORD-1","battery":"BAT-1"}]</pre><input id="upload" aria-label="完整清单" type="file" accept=".json"><button id="import">导入</button></details><div id="diff" role="status"></div></section>
+<section><h2>月度分区</h2><p>冷分区保留查询与补传能力。最近两个月保留在热区。</p><div id="months"></div></section></div>
+<section><h2>设备接入</h2><form id="device"><label>站号<input id="station" min="1" max="9873" type="number" value="1" required></label><button>查询状态</button><button id="toggle" type="button" hidden></button><button id="retire" type="button" hidden>退役设备</button></form><p id="state"></p></section>
+<section><h2>异常消息</h2><p>优先列出待处理记录。重投前核对原流水号、站号和分区，修复报文使用 JSON 格式。</p><div id="dead"></div></section>
+<section><div class="line"><h2>操作审计</h2><button id="refresh">刷新</button></div><div id="audit"></div></section></div>
+<footer>本机模拟环境　·　数据每 5 秒刷新　·　仅限演练</footer>
+</main><script src="ops.js"></script></body></html>

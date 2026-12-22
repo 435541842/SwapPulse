@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwapPulse · 换电流水追踪</title>
+<style>
+:root{color-scheme:dark;--bg:#081522;--panel:#0e2133;--hair:#263f53;--mint:#54e2cb;--sub:#9eb6cd;--amber:#ffb675}
+*{box-sizing:border-box}
+body{background:var(--bg);color:#e8f2fe;margin:0;font:14px/1.5 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1220px;margin:auto;padding:26px 26px 40px}
+header,nav,form,.line{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header,.line{justify-content:space-between}
+nav{gap:18px}a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:17px}
+header small{color:var(--mint);letter-spacing:.14em;font-weight:600}section,form{border:1px solid var(--hair);background:var(--panel);margin-top:16px;border-radius:14px;padding:17px 20px}
+input,button{font:inherit;border:1px solid #33536a;border-radius:7px;padding:9px 14px}input{background:#071929;flex:1;min-width:210px;font-family:ui-monospace,monospace}button{color:#d4e5f6;background:#163046;cursor:pointer}
+button[type=submit]{background:var(--mint);color:#062a2e;font-weight:700;border-color:transparent}
+button:hover{border-color:var(--mint)}
+.sub,p,small{color:var(--sub);font-size:13px}#meta{overflow-wrap:anywhere;margin-top:8px}
+#trace{margin-top:15px}.stage{display:grid;grid-template-columns:165px 115px 1fr 90px;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--hair)}
+.stage i{height:9px;background:var(--mint);border-radius:3px;display:block;min-width:3px}.stage em{height:9px;background:#1a354b;border-radius:3px}.stage span:last-child{text-align:right}
+.split{display:grid;grid-template-columns:1.55fr 1fr;gap:16px}.split section{min-width:0}.feed{max-height:320px;overflow:auto;margin-top:10px}
+.feed>div{padding:9px 0;border-top:1px solid var(--hair);overflow-wrap:anywhere}.feed b{display:inline-block;margin-right:8px;color:var(--mint)}#alerts .firing,.warn{color:var(--amber)}
+code{font:12px/1.65 ui-monospace,monospace;color:#c4d9e9}footer{margin-top:15px;color:var(--sub);font-size:12px}
+@media(max-width:780px){main{padding:16px 12px}.split{display:block}section,form{padding:14px}nav{gap:12px}input{width:100%;flex-basis:100%}.stage{grid-template-columns:1fr 90px;gap:5px;font-size:13px}.stage em{grid-column:1}.stage small{text-align:right}h1{font-size:22px}}
+</style></head>
+<body><main>
+<header><div><small>SWAPPULSE / V14.0</small><h1>换电流水追踪</h1></div>
+<nav><a href="/">全国大屏</a><a href="/ops.html">运维中心</a><a href="http://127.0.0.1:3411/d/swap-overview" target="_blank" rel="noopener">Grafana 总览 ↗</a><a href="http://127.0.0.1:9411/" target="_blank" rel="noopener">Prometheus ↗</a><a href="http://127.0.0.1:9412/" target="_blank" rel="noopener">Alertmanager ↗</a></nav></header>
+<form><label for="id">流水号</label><input id="id" spellcheck="false" required autocomplete="off" placeholder="输入完整换电流水号"><button type="submit">查询链路</button><button type="button" id="recent">选取近期流水</button></form>
+<section><div class="line"><h2>处理时序 · Tempo</h2><a id="detail" hidden target="_blank" rel="noopener">在 Grafana 查看 ↗</a></div>
+<p id="meta" role="status">正在读取账本</p><div id="trace"></div></section>
+<div class="split">
+<section><div class="line"><h2>关联日志 · Loki</h2><small id="logCount"></small></div><div id="logs" class="feed"></div></section>
+<section><div class="line"><h2>告警收件箱</h2><small>Alertmanager · 5 秒刷新</small></div><div class="feed" id="alerts"></div></section>
+</div>
+<footer>从站端创建到业务回执，分批提交的耗时可能重叠。大屏跨度表示服务端推送完成。时间以演示虚拟机为准，数据导出可能延后数秒。</footer>
+</main>
+<script src="/monitor.js"></script></body></html>

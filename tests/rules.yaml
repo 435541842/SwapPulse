@@ -1,0 +1,97 @@
+# 以 5 秒步长演练一次机房失联、积压、主库切换与恢复。只用于 promtool。
+rule_files: [/etc/prometheus/swap-rules.yaml]
+evaluation_interval: 5s
+tests:
+  - name: 机房故障与主库切换
+    interval: 5s
+    input_series:
+      - {series: 'up{job="board",dc="B"}', values: '1 0x8 1x30'}
+      - {series: 'up{job="etcd",dc="B"}', values: '1 0x8 1x30'}
+      - {series: 'up{job="rabbit",dc="B"}', values: '1 0x8 1x30'}
+      - {series: 'up{job="patroni",dc="B"}', values: '1 0x8 1x30'}
+      - {series: 'swap_gateway_ready{dc="B",job="ingress"}', values: '1 0x8 1x30'}
+      - {series: 'swap_outbox_pending', values: '500 501x8 500x30'}
+      - {series: 'patroni_primary{dc="B"}', values: '1 0x39'}
+      - {series: 'patroni_primary{dc="A"}', values: '0x9 1x30'}
+      - {series: 'swap_queue_depth{partition="0"}', values: '2000 2001x8 2000x30'}
+      - {series: 'up{job="monitoring",instance="tempo:3200"}', values: '1 0x8 1x30'}
+      - {series: 'swap_station_connections', values: '9775 9774x8 9873x30'}
+    alert_rule_test:
+      - alertname: SwapSiteDown
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {dc: B, severity: critical}
+            exp_annotations: {summary: 机房 B 的四类服务均不可达}
+      - alertname: SwapGatewayDown
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {dc: B, job: ingress, severity: warning}
+            exp_annotations: {summary: 机房 B 网关未就绪}
+      - alertname: SwapBacklog
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 站端持续积压超过 500 笔}
+      - alertname: SwapNoPrimary
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 未检测到 PostgreSQL 主库}
+      - alertname: SwapPrimaryChanged
+        eval_time: 60s
+        exp_alerts:
+          - exp_labels: {severity: info, dc: A}
+            exp_annotations: {summary: 机房 A 的 PostgreSQL 节点已升为主库}
+      - alertname: SwapQueueBlocked
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {partition: "0", severity: warning}
+            exp_annotations: {summary: 队列分区 0 持续积压}
+      - alertname: SwapMonitoringDown
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {job: monitoring, instance: "tempo:3200", severity: warning}
+            exp_annotations: {summary: 监控目标 tempo:3200 无响应}
+      - alertname: SwapStationsMissing
+        eval_time: 40s
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 站点专用连接持续低于 9775 条}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 10s, exp_samples: []}
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 3m, exp_samples: []}
+
+  - name: 安全与可靠性告警
+    interval: 5s
+    input_series:
+      - {series: 'swap_open_dead_letters', values: '1x8'}
+      - {series: 'swap_reconcile_mismatch', values: '1x8'}
+      - {series: 'swap_reconcile_timestamp', values: '-200x8'}
+      - {series: 'swap_commit_circuit_open', values: '1x8'}
+      - {series: 'swap_alert_pending', values: '1x8'}
+    alert_rule_test:
+      - alertname: SwapDeadLetters
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 异常队列存在未处理记录}
+      - alertname: SwapLedgerMismatch
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 流水与汇总不一致}
+      - alertname: SwapReconcileStale
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 超过三分钟未完成对账}
+      - alertname: SwapCircuitOpen
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 写库熔断持续开启}
+      - alertname: SwapDeliveryBacklog
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 外发告警尚未送达}

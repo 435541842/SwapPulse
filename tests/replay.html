@@ -1,0 +1,75 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwapPulse · 机房演练回放</title>
+<style>
+:root{color-scheme:dark;--mint:#57ead3;--pale:#97b2c6;--gold:#ffb775;--line:#253e52}
+*{box-sizing:border-box}body{margin:0;background:#06121f;color:#edf6ff;font:15px/1.55 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1080px,94vw);margin:28px auto}header,nav,.row,.controls,.title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.title{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,32px);margin:4px 0 6px}h2{font-size:17px}small,p,.dim{color:var(--pale);font-size:13px}
+header>div:first-child>small{letter-spacing:.12em;color:var(--mint);font-weight:600}button{padding:9px 14px;border-radius:9px;background:#12273a;color:#c3d9ed;border:1px solid var(--line);font:inherit;cursor:pointer}button:hover{border-color:var(--mint)}button[aria-pressed=true],#play{background:var(--mint);color:#062d30;font-weight:650}
+section{background:#0e2031;border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:16px}#stamp{color:var(--mint);font:600 21px ui-monospace,monospace}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
+article{border:1px solid #284659;background:#11293b;padding:12px 16px;border-radius:10px}article.off{border-color:#825539;background:#33251f;color:var(--gold)}
+article div{background:#273e52;height:5px;margin-top:8px;border-radius:9px;overflow:hidden}article i{display:block;height:100%;background:var(--mint)}article b{display:block;font-size:26px;letter-spacing:.01em}
+.row{gap:24px}span>b{margin-left:7px;color:white}.row span{color:var(--pale);font-size:14px}
+svg{width:100%;height:145px;display:block;overflow:visible;margin:12px 0 6px}.controls input{min-width:60px;flex:1;accent-color:var(--mint)}.controls{margin-bottom:12px}.controls button{padding:5px 12px;min-width:60px}
+#result{color:var(--mint)}.proof{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0}.proof b{display:block;font-size:23px}.dot{display:inline-block;width:8px;height:8px;background:var(--mint);border-radius:50%;margin-right:5px}.note{margin-top:8px}
+@media(max-width:630px){main{margin:16px auto}section{padding:13px}article{padding:8px}article b{font-size:19px}.grid{gap:5px}.row{gap:5px 16px}.proof{grid-template-columns:repeat(2,1fr)}nav{gap:6px}nav button{font-size:13px;padding:7px 10px}svg{height:120px}}
+</style></head><body><main>
+<header><div><small>SWAPPULSE / V14.0</small><h1>机房断电演练回放</h1><p id="date"></p></div>
+<nav aria-label="选择停机机房"><button>机房 A</button><button>机房 B</button><button>机房 C</button></nav></header>
+<section><div class="title"><h2 id="phase"></h2><span id="stamp"></span></div>
+<div class="grid" id="lan"></div>
+<div class="row"><span><i class="dot"></i>独立连接<b id="connected"></b></span><span><i class="dot" style="background:#ffb775"></i>待回执<b id="pending"></b></span><span>备用发送增量<b id="sent"></b></span><span>断电后新生成<b id="generated"></b></span></div>
+<svg viewBox="0 0 960 140" preserveAspectRatio="none" role="img" aria-label="连接和待回执数时间趋势" id="plot"></svg>
+<div class="controls"><button id="play">播放</button><small>0 s</small><input id="range" type="range" min="0" aria-label="选择实测采样点"><small id="last"></small></div>
+<p>拖动查看实测采样点。横轴按停机指令发出后的时间排列，折线连接相邻观测，间隔内没有持续采样。播放按采样点推进。</p></section>
+<section><div class="title"><h2>本轮对账</h2><b id="result"></b></div>
+<div class="proof"><div><small>在途批次入账</small><b id="first"></b></div><div><small>新发批次入账</small><b id="fresh"></b></div><div><small>本轮日常入账</small><b id="daily"></b></div><div><small>拦截重复投递</small><b id="duplicate"></b></div></div>
+<div class="row"><span>主库<b id="pg"></b></span><span>浏览器<b id="browser"></b></span></div>
+<p id="evidence" class="note"></p><p class="note">演练在同一虚拟机上停止一个机房的 13 个容器。回放只读取报告内的数据，不会操作正在运行的集群。日常统计含发出断电指令前的短暂预热。</p></section>
+</main>
+<script>
+const cases=/*INSERT*/[], $=id=>document.getElementById(id), put=(id,x)=>$(id).textContent=x;
+const fmt=x=>x.toLocaleString('zh-CN'), names=['A','B','C'], list=x=>x.map(fmt).join(' / ');
+const nav=Array.from(document.querySelectorAll('nav button'));
+let trial,points,timer,scale;
+function stop(){clearInterval(timer);timer=null;put('play','播放')}
+function frame(k){
+  $('range').value=k;
+  const f=points[k];
+  put('stamp','+'+f.seconds.toFixed(2)+' s');
+  put('phase',k===0?'断电前 · 全站上报中':'机房 '+names[trial.site-1]+' 离线 · '+(k===points.length-1?'两批已对账':f.connected===trial.first?'其余机房接管':'站点重连中'));
+  $('lan').innerHTML=f.routes.map((n,j)=>'<article class="'+(k&&j===trial.site-1?'off':'')+'">机房 '+names[j]+'<b>'+fmt(n)+'</b><div><i style="width:'+n/100+'%"></i></div></article>').join('');
+  put('sent',fmt(f.backupSent-points[0].backupSent));put('generated',fmt(f.generated-points[0].generated));
+  for(const key of ['pending','connected'])put(key,fmt(f[key]));
+  $('cursor').setAttribute('transform','translate('+scale(f.seconds)+' 0)');
+}
+function show(i){
+  stop();trial=cases[i];points=trial.frames;
+  nav.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+  put('date','停机目标 · 机房 '+names[i]+'　'+new Date(trial.start).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' 北京时间');
+  const end=points.at(-1).seconds, top=Math.max(trial.first,...points.map(s=>s.pending));
+  scale=t=>960*t/end;
+  $('range').max=points.length-1;put('last',end.toFixed(1)+' s');
+  function line(key,color){
+    let d=points.map(s=>scale(s.seconds)+','+(135-125*s[key]/top)).join(' ');
+    return '<polyline fill="none" stroke="'+color+'" stroke-width="2.6" points="'+d+'"/>';
+  }
+  $('plot').innerHTML='<path stroke="#274358" d="M0 10H960 M0 72H960 M0 135H960"/>'+line('connected','#57ead3')+line('pending','#ffb775')+'<path id="cursor" stroke="#e1f4ff" stroke-width="2" stroke-dasharray="4 3" d="M0 0V140"/>';
+  for(const key of ['first','fresh','daily','duplicate'])put(key,fmt(trial[key]));
+  put('result','入账 '+fmt(trial.added)+' 笔 · 回执 '+fmt(trial.confirm)+' 笔');
+  put('pg',trial.postgres.join(' → '));
+  put('browser',trial.browser?[trial.browser.from,trial.browser.to].join(' → '):'本次未采集');
+  put('evidence','停机时三机房 TCP 连接数为 '+list(trial.routes)+'，恢复后为 '+list(trial.returned)+'。');
+  frame(points.length-1);
+}
+nav.forEach((b,j)=>b.onclick=()=>show(j));
+$('range').oninput=e=>{stop();frame(Number(e.target.value))};
+$('play').onclick=()=>{
+  if(timer){stop();return}
+  if(+$('range').value===points.length-1)frame(0);
+  put('play','暂停');timer=setInterval(()=>{frame(+$('range').value+1);if(+$('range').value===points.length-1)stop()},450)
+};
+show(0);
+</script></body></html>
